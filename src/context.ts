@@ -7,7 +7,7 @@ import Cookies = require('cookies')
 
 import {
   BODY_TYPE, COOKIES, ERROR_EVENT, ERROR_INSPECT_OPTIONS, GENERATED_ERROR_HEADERS, INSPECT_PLACEHOLDERS,
-  NON_ERROR_MESSAGE, NON_ERROR_PREFIX, REQUEST_DELEGATES, RESPONSE_DELEGATES, STATUS
+  METHOD, NON_ERROR_MESSAGE, NON_ERROR_PREFIX, REQUEST_DELEGATES, RESPONSE_DELEGATES, STATUS
 } from './constants.js'
 import type { Context, ContextPrototype, KoaError } from './types.js'
 import { isNativeError, normalizeHeader } from './utils.js'
@@ -97,7 +97,9 @@ const proto: ContextPrototype & ThisType<Context> = {
     err.status = status
     this.status = status
     this.length = Buffer.byteLength(msg)
-    this.res.end(msg)
+    const isHead = this.method === METHOD.head
+    if (isHead) this.res.end()
+    else this.res.end(msg)
   },
 
   get cookies () {

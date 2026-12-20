@@ -437,6 +437,14 @@ const response: ResponsePrototype & ThisType<KoaResponse> = {
     // https://stackoverflow.com/questions/16254385/undocumented-response-finished-in-node-js
     if (this.res.writableEnded || this.res.finished) return false
 
+    const stream = this.req?.httpVersionMajor >= HTTP_2 && this.res.stream
+    if (stream) {
+      const closed = stream.destroyed || stream.closed
+      if (closed) return false
+      const writable = stream.writable || !stream.headersSent
+      return writable
+    }
+
     const socket = this.res.socket
     // There are already pending outgoing res, but still writable
     // https://github.com/nodejs/node/blob/v4.4.7/lib/_http_server.js#L486
@@ -509,7 +517,7 @@ function setBodyHeaders (response: KoaResponse, body: unknown) {
     if (needsType) response.type = BODY_TYPE.binary
     response.length = body.length
   } else if (isStream(body)) {
-    onFinish(response.res, destroy.bind(null, body))
+    onStreamFinish(response, destroy.bind(null, body))
     if (needsType) response.type = BODY_TYPE.binary
   } else {
     setWebOrJsonBody(response, body, needsType)
@@ -558,20 +566,24 @@ function cleanupPreviousStream (previous: unknown, next: unknown) {
 
 function onWebStreamFinish (response: KoaResponse, cleanup: Cleanup) {
   const { req, res } = response
-  const isHttp2Head = req.httpVersionMajor === HTTP_2 && req.method === METHOD.head
-  const stream = isHttp2Head && res.stream
-  if (stream) {
-    const closed = stream.closed || stream.destroyed
-    if (closed) setImmediate(cleanup)
-    else stream.once(CLOSE_EVENT, cleanup)
+  const socket = res.socket === null ? req.socket : null
+  const closed = socket && (res.closed || socket.destroyed)
+  if (!socket) onStreamFinish(response, cleanup)
+  else if (closed) setImmediate(cleanup)
+  else queueStreamCleanup(response, socket, cleanup)
+}
+
+function onStreamFinish (response: KoaResponse, cleanup: Cleanup) {
+  const { req, res } = response
+  const stream = req?.httpVersionMajor === HTTP_2 && res.stream
+  if (!stream) {
+    onFinish(res, cleanup)
     return
   }
 
-  const socket = res.socket === null ? req.socket : null
-  const closed = socket && (res.closed || socket.destroyed)
-  if (!socket) onFinish(res, cleanup)
-  else if (closed) setImmediate(cleanup)
-  else queueStreamCleanup(response, socket, cleanup)
+  const closed = stream.closed || stream.destroyed
+  if (closed) setImmediate(cleanup)
+  else stream.once(CLOSE_EVENT, cleanup)
 }
 
 function queueStreamCleanup (response: KoaResponse, socket: Socket, cleanup: Cleanup) {
